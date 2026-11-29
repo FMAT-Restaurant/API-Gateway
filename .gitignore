@@ -4,3 +4,7 @@
 .tmp-test-deps/
 __pycache__/
 .pytest_cache/
+
+# Reportes de pruebas de CI (Newman / k6)
+newman/
+k6-summary.json

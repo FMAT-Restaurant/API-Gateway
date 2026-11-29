@@ -1,0 +1,174 @@
+name: CI - API Gateway
+
+on:
+  push:
+    branches: [ "implementation", "main" ]
+  pull_request:
+    branches: [ "implementation", "main" ]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * 0'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Pruebas unitarias existentes (Lua con PDK simulado) y validación de compose.
+  # ---------------------------------------------------------------------------
+  unit-tests:
+    name: Unit Tests (Lua/Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+
+      - name: Install test dependencies
+        run: pip install -r tests/requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Validate docker compose
+        env:
+          JWT_SECRET: ci-placeholder-secret-with-at-least-32-bytes
+        run: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml config --quiet
+
+  # ---------------------------------------------------------------------------
+  # Pruebas de contrato del gateway (Postman / Newman) con upstream echo.
+  # ---------------------------------------------------------------------------
+  api-tests:
+    name: API Tests (Postman/Newman)
+    needs: [unit-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start gateway
+        uses: ./.github/actions/start-gateway
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+
+      - name: Run Postman collection with Newman
+        run: |
+          npx --yes -p newman@6.2.3 -p newman-reporter-htmlextra@1.23.1 newman run \
+            tests/postman/api-gateway.postman_collection.json \
+            --env-var "gatewayUrl=${GATEWAY_URL}" \
+            --env-var "jwtSecret=${JWT_SECRET}" \
+            --reporters cli,htmlextra,junit \
+            --reporter-htmlextra-export newman/report.html \
+            --reporter-junit-export newman/junit.xml
+
+      - name: Upload Newman report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-report
+          path: newman/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Show gateway logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml logs kong
+
+      - name: Stop gateway
+        if: always()
+        run: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml down -v
+
+  # ---------------------------------------------------------------------------
+  # Prueba de carga (Grafana k6). Falla si no se cumplen los thresholds.
+  # ---------------------------------------------------------------------------
+  load-test:
+    name: Load Test (Grafana k6)
+    needs: [unit-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start gateway
+        uses: ./.github/actions/start-gateway
+
+      - name: Set up k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run k6 load test
+        run: k6 run -e GATEWAY_URL="${GATEWAY_URL}" -e JWT_SECRET="${JWT_SECRET}" -e LOAD_DURATION=1m tests/k6/gateway-load.js
+
+      - name: Upload k6 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-summary
+          path: k6-summary.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Show gateway logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml logs kong
+
+      - name: Stop gateway
+        if: always()
+        run: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml down -v
+
+  # ---------------------------------------------------------------------------
+  # DAST con OWASP ZAP (API scan sobre .zap/openapi.yaml, autenticado).
+  # Informativo: publica el reporte sin romper el pipeline. Para volverlo
+  # bloqueante, pon fail_action: true y ajusta .zap/rules.tsv.
+  # ---------------------------------------------------------------------------
+  security-scan:
+    name: Security Scan (OWASP ZAP)
+    needs: [unit-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start gateway
+        uses: ./.github/actions/start-gateway
+
+      - name: Sign access token for ZAP
+        run: |
+          token="$(node tests/ci/sign-jwt.js)"
+          echo "::add-mask::$token"
+          {
+            echo "ZAP_AUTH_HEADER=Authorization"
+            echo "ZAP_AUTH_HEADER_VALUE=Bearer $token"
+            echo "ZAP_AUTH_HEADER_SITE=localhost"
+          } >> "$GITHUB_ENV"
+
+      - name: OWASP ZAP API scan
+        uses: zaproxy/action-api-scan@v0.10.0
+        with:
+          target: /zap/wrk/.zap/openapi.yaml
+          format: openapi
+          rules_file_name: .zap/rules.tsv
+          cmd_options: '-a'
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-api-report
+
+      - name: Stop gateway
+        if: always()
+        run: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml down -v

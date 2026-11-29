@@ -1,0 +1,880 @@
+{
+  "info": {
+    "name": "FMAT Restaurant - API Gateway (Kong)",
+    "description": "Pruebas de contrato del gateway con un upstream echo (tests/ci/docker-compose.ci.yml). Requiere --env-var jwtSecret=<mismo JWT_SECRET que Kong>.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "gatewayUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "allowedOrigin",
+      "value": "http://localhost:5173"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const CJS = require('crypto-js');",
+          "const b64url = (words) => CJS.enc.Base64.stringify(words).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+          "const sign = (claims, secret) => {",
+          "  const header = b64url(CJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+          "  const payload = b64url(CJS.enc.Utf8.parse(JSON.stringify(claims)));",
+          "  const signature = b64url(CJS.HmacSHA256(`${header}.${payload}`, secret));",
+          "  return `${header}.${payload}.${signature}`;",
+          "};",
+          "const secret = pm.variables.get('jwtSecret');",
+          "if (!secret) throw new Error('Falta la variable jwtSecret (usa --env-var jwtSecret=...)');",
+          "const now = Math.floor(Date.now() / 1000);",
+          "const base = {",
+          "  iss: 'urn:fmat:restaurant:auth',",
+          "  aud: 'urn:fmat:restaurant',",
+          "  sub: 'user-ci-1',",
+          "  staffId: 'ADM000001',",
+          "  roles: ['ADMINISTRADOR'],",
+          "  permissions: ['staff:view', 'menu:view'],",
+          "  mustChangePassword: false,",
+          "  iat: now,",
+          "  exp: now + 600,",
+          "};",
+          "pm.variables.set('tokenValid', sign(base, secret));",
+          "pm.variables.set('tokenAudArray', sign({ ...base, aud: ['otro-servicio', 'urn:fmat:restaurant'] }, secret));",
+          "pm.variables.set('tokenWrongAud', sign({ ...base, aud: 'urn:otro:sistema' }, secret));",
+          "pm.variables.set('tokenNoAud', sign((({ aud, ...rest }) => rest)(base), secret));",
+          "pm.variables.set('tokenExpired', sign({ ...base, iat: now - 1200, exp: now - 600 }, secret));",
+          "pm.variables.set('tokenBadSignature', sign(base, secret + 'x'));",
+          "pm.variables.set('tokenUnknownIssuer', sign({ ...base, iss: 'urn:atacante' }, secret));",
+          "pm.variables.set('tokenMustChange', sign({ ...base, mustChangePassword: true }, secret));",
+          "pm.variables.set('tokenInjectedRoles', sign({ ...base, roles: ['MESERO,ADMINISTRADOR'] }, secret));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Autenticación JWT",
+      "item": [
+        {
+          "name": "Ruta protegida sin token → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Token con firma inválida → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenBadSignature}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Token expirado → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenExpired}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Emisor desconocido → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenUnknownIssuer}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Audiencia incorrecta → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));",
+                  "pm.test('Invalid identity claims', () => pm.expect(pm.response.json().message).to.eql('Invalid identity claims'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenWrongAud}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Sin claim aud → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenNoAud}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Roles con coma (inyección de cabecera) → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenInjectedRoles}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "JWT en query string no se acepta → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gatewayUrl}}/api/v1/menu?jwt={{tokenValid}}"
+          }
+        },
+        {
+          "name": "aud como arreglo que incluye la audiencia → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAudArray}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Propagación de identidad",
+      "item": [
+        {
+          "name": "Token válido → 200 con cabeceras X-User-*",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Llega al upstream con la ruta original', () => pm.expect(echo.path).to.eql('/api/v1/menu'));",
+                  "pm.test('X-User-Id desde sub', () => pm.expect(echo.headers['x-user-id']).to.eql('user-ci-1'));",
+                  "pm.test('X-Staff-Id desde staffId', () => pm.expect(echo.headers['x-staff-id']).to.eql('ADM000001'));",
+                  "pm.test('X-User-Roles', () => pm.expect(echo.headers['x-user-roles']).to.eql('ADMINISTRADOR'));",
+                  "pm.test('X-User-Permissions', () => pm.expect(echo.headers['x-user-permissions']).to.eql('staff:view,menu:view'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Cabeceras X-User-* falsificadas se reemplazan",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('X-User-Id es el del token', () => pm.expect(echo.headers['x-user-id']).to.eql('user-ci-1'));",
+                  "pm.test('X-Staff-Id es el del token', () => pm.expect(echo.headers['x-staff-id']).to.eql('ADM000001'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "atacante"
+              },
+              {
+                "key": "X-User-Roles",
+                "value": "ADMINISTRADOR"
+              },
+              {
+                "key": "X-Staff-Id",
+                "value": "ADM999999"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/orders"
+          }
+        },
+        {
+          "name": "Ruta pública elimina cabeceras de identidad falsificadas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 (upstream echo)', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('No llega X-User-Id', () => pm.expect(echo.headers).to.not.have.property('x-user-id'));",
+                  "pm.test('No llega X-User-Permissions', () => pm.expect(echo.headers).to.not.have.property('x-user-permissions'));",
+                  "pm.test('Rate limiting activo en rutas públicas', () => pm.expect(pm.response.headers.has('RateLimit-Limit') || pm.response.headers.has('X-RateLimit-Limit-Minute')).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "atacante"
+              },
+              {
+                "key": "X-User-Permissions",
+                "value": "*"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"admin@fmat.test\",\n  \"password\": \"x\"\n}"
+            },
+            "url": "{{gatewayUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Ruta pública /health sin token → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gatewayUrl}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Enrutamiento",
+      "item": [
+        {
+          "name": "Inventario elimina el prefijo /api/v1/inventory",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Upstream recibe /items', () => pm.expect(echo.path).to.eql('/items'));",
+                  "pm.test('Conserva la query', () => pm.expect(echo.query.limit).to.eql('10'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/inventory/items?limit=10"
+          }
+        },
+        {
+          "name": "/api/v1/menu/media se reescribe a /api/v1/media",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta reescrita', () => pm.expect(echo.path).to.eql('/api/v1/media/foto.png'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu/media/foto.png"
+          }
+        },
+        {
+          "name": "Auth (protegido): /api/v1/auth/me → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/auth/me'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "Staff: /api/v1/staff → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/staff'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/staff"
+          }
+        },
+        {
+          "name": "Roles: /api/v1/roles → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/roles'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/roles"
+          }
+        },
+        {
+          "name": "Órdenes: /api/v1/orders → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/orders'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/orders"
+          }
+        },
+        {
+          "name": "Cocina: /api/v1/kitchen/tickets → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/kitchen/tickets'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/kitchen/tickets"
+          }
+        },
+        {
+          "name": "Pagos: /api/v1/payments → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/payments'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/payments"
+          }
+        },
+        {
+          "name": "Piso: /api/v1/floor/tables → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const echo = pm.response.json();",
+                  "pm.test('Ruta sin cambios', () => pm.expect(echo.path).to.eql('/api/v1/floor/tables'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/floor/tables"
+          }
+        },
+        {
+          "name": "Ruta inexistente → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/no-existe"
+          }
+        },
+        {
+          "name": "Prefijo parecido no coincide (/api/v1/menuX) → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenValid}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menuX"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Cambio de contraseña obligatorio",
+      "item": [
+        {
+          "name": "Servicio operativo → 403 PASSWORD_CHANGE_REQUIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403', () => pm.response.to.have.status(403));",
+                  "pm.test('Código PASSWORD_CHANGE_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('PASSWORD_CHANGE_REQUIRED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenMustChange}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/orders"
+          }
+        },
+        {
+          "name": "GET /auth/me permitido → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenMustChange}}"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "POST /auth/change-initial-password permitido → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenMustChange}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"x\",\n  \"newPassword\": \"y\"\n}"
+            },
+            "url": "{{gatewayUrl}}/api/v1/auth/change-initial-password"
+          }
+        },
+        {
+          "name": "PATCH /auth/profile bloqueado → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenMustChange}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"a\",\n  \"lastName\": \"b\"\n}"
+            },
+            "url": "{{gatewayUrl}}/api/v1/auth/profile"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 CORS",
+      "item": [
+        {
+          "name": "Preflight desde origen permitido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('2xx', () => pm.expect(pm.response.code).to.be.within(200, 204));",
+                  "pm.test('Access-Control-Allow-Origin = origen', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.collectionVariables.get('allowedOrigin')));",
+                  "pm.test('Permite Authorization', () => pm.expect((pm.response.headers.get('Access-Control-Allow-Headers') || '').toLowerCase()).to.include('authorization'));",
+                  "pm.test('Sin credenciales', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.not.eql('true'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{allowedOrigin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "GET"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "authorization"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        },
+        {
+          "name": "Preflight desde origen no permitido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('No refleja el origen', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.not.eql('https://evil.example'));",
+                  "pm.test('Sin comodín', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.not.eql('*'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://evil.example"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "GET"
+              }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/menu"
+          }
+        }
+      ]
+    }
+  ]
+}
