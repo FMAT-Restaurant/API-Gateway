@@ -1,0 +1,97 @@
+# Rutas representativas del gateway para el escaneo activo de OWASP ZAP en CI.
+# El upstream es el servidor echo de tests/ci/docker-compose.ci.yml, así que el
+# escaneo evalúa a Kong (JWT, auth-perimeter, CORS, cabeceras), no a los backends.
+openapi: 3.0.3
+info:
+  title: FMAT Restaurant - API Gateway (ZAP)
+  version: 1.0.0
+servers:
+  - url: http://localhost:8000
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearer: []
+paths:
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: OK }
+  /api/v1/auth/login:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                identifier: { type: string, example: admin@fmat.test }
+                password: { type: string, example: secret }
+      responses:
+        '200': { description: OK }
+  /api/v1/auth/me:
+    get:
+      responses:
+        '200': { description: OK }
+  /api/v1/staff:
+    get:
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, example: MESERO }
+      responses:
+        '200': { description: OK }
+  /api/v1/menu:
+    get:
+      parameters:
+        - name: category
+          in: query
+          schema: { type: string, example: bebidas }
+      responses:
+        '200': { description: OK }
+  /api/v1/menu/media/{file}:
+    get:
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: { type: string, example: foto.png }
+      responses:
+        '200': { description: OK }
+  /api/v1/orders:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tableId: { type: string, example: T1 }
+      responses:
+        '200': { description: OK }
+  /api/v1/inventory/items:
+    get:
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, example: 10 }
+      responses:
+        '200': { description: OK }
+  /api/v1/kitchen/tickets:
+    get:
+      responses:
+        '200': { description: OK }
+  /api/v1/payments:
+    get:
+      responses:
+        '200': { description: OK }
+  /api/v1/floor/tables:
+    get:
+      responses:
+        '200': { description: OK }

@@ -1,0 +1,27 @@
+# Override para CI: todos los upstreams apuntan a un servidor "echo" que devuelve
+# la petición recibida (ruta, query y cabeceras). Así Newman, k6 y ZAP prueban el
+# comportamiento real de Kong (JWT, aud, cabeceras X-User-*, strip_path, CORS,
+# rate limiting) sin depender de los seis backends.
+#
+# Uso: docker compose -f docker-compose.yml -f tests/ci/docker-compose.ci.yml up -d
+services:
+  upstream-echo:
+    image: mendhak/http-https-echo:43
+    container_name: fmat-upstream-echo
+    networks:
+      - restaurant-network
+    environment:
+      HTTP_PORT: 8080
+      HTTPS_PORT: 8443
+
+  kong:
+    depends_on:
+      - upstream-echo
+    environment:
+      AUTH_SERVICE_URL: http://upstream-echo:8080
+      MENU_SERVICE_URL: http://upstream-echo:8080
+      INVENTORY_SERVICE_URL: http://upstream-echo:8080
+      ORDERS_SERVICE_URL: http://upstream-echo:8080
+      KITCHEN_SERVICE_URL: http://upstream-echo:8080
+      PAYMENTS_SERVICE_URL: http://upstream-echo:8080
+      FLOOR_SERVICE_URL: http://upstream-echo:8080

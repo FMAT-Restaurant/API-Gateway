@@ -1,0 +1,11 @@
+# Reglas de OWASP ZAP para CI. Formato: <id>	<IGNORE|INFO|WARN|FAIL>	<nombre>
+# Por defecto todas las alertas son WARN (el job es informativo). Para hacer que
+# una regla rompa el pipeline, cámbiala a FAIL; para silenciar un falso positivo
+# justificado, usa IGNORE y deja un comentario con el motivo.
+# Ver ids en https://www.zaproxy.org/docs/alerts/
+#
+# API JSON: no aplica cacheo de contenido HTML.
+10049	IGNORE	(Storable and Cacheable Content)
+# Producidas por el upstream echo de CI (Express), no por Kong ni por los backends reales.
+10037	IGNORE	(Server Leaks Information via X-Powered-By)
+2	IGNORE	(Private IP Disclosure)
