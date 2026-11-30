@@ -24,6 +24,14 @@ services:
       KONG_ADMIN_ERROR_LOG: /dev/stderr
       KONG_ADMIN_LISTEN: 0.0.0.0:8001
       KONG_PROXY_LISTEN: 0.0.0.0:8000
+      # Proxies cuya cabecera X-Real-IP se acepta como IP del cliente (la pone el
+      # nginx de Auth-Frontend). Sin esto Kong ve la IP del proxy para todos y los
+      # límites de rate-limiting se comparten entre todos los usuarios. Pon aquí la
+      # IP del contenedor nginx (docker network inspect restaurant-network). No
+      # incluyas la puerta de enlace de Docker (x.x.0.1): es la IP con la que llega
+      # quien entra directo al puerto 8000 y podría falsificar la cabecera.
+      KONG_TRUSTED_IPS: ${KONG_TRUSTED_IPS:-127.0.0.1}
+      KONG_REAL_IP_HEADER: X-Real-IP
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env (minimo 32 bytes)}
       # Claim "aud" exigido en los JWT; debe coincidir con JWT_AUDIENCE de Auth-Backend.
       JWT_AUDIENCE: ${JWT_AUDIENCE:-urn:fmat:restaurant}

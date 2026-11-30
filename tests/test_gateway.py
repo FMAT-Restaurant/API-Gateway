@@ -190,15 +190,29 @@ class GatewayTests(unittest.TestCase):
         def matches(route, path):
             return any(re.match(pattern[1:], path) for pattern in route["paths"])
 
-        public = next(r for r in routes if r["name"] == "auth-public-routes")
-        protected = [r for r in routes if r is not public]
-        for path in ("/api/v1/auth/login", "/api/v1/auth/refresh/", "/health"):
-            self.assertTrue(matches(public, path))
+        public_names = ("auth-public-routes", "auth-refresh-route", "auth-status-routes")
+        public_routes = [r for r in routes if r["name"] in public_names]
+        self.assertEqual(len(public_routes), len(public_names))
+        protected = [r for r in routes if r["name"] not in public_names]
+
+        def matches_public(path):
+            return any(matches(r, path) for r in public_routes)
+
+        for path in ("/api/v1/auth/login", "/api/v1/auth/refresh/", "/api/v1/auth/setup-status", "/health"):
+            self.assertTrue(matches_public(path))
         for path in ("/api/v1/auth/login/admin", "/api/v1/auth/login-extra", "/health/private"):
-            self.assertFalse(matches(public, path))
+            self.assertFalse(matches_public(path))
         auth = next(r for r in protected if r["name"] == "auth-protected-routes")
         self.assertTrue(matches(auth, "/api/v1/auth/login/admin"))
-        self.assertGreater(public["regex_priority"], auth.get("regex_priority", 0))
+        for route in public_routes:
+            self.assertGreater(route["regex_priority"], auth.get("regex_priority", 0))
+            self.assertFalse(any(p["name"] == "jwt" for p in route["plugins"]))
+            self.assertTrue(any(p["name"] == "rate-limiting" for p in route["plugins"]))
+
+        # El cupo de login no se comparte con refresh ni con las consultas de estado.
+        strict = next(r for r in public_routes if r["name"] == "auth-public-routes")
+        for path in ("/api/v1/auth/refresh", "/api/v1/auth/setup-status", "/health"):
+            self.assertFalse(matches(strict, path))
         for route in protected:
             jwt = next(p["config"] for p in route["plugins"] if p["name"] == "jwt")
             self.assertIn("exp", jwt["claims_to_verify"])
@@ -238,6 +252,10 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("umask 077", command)
         self.assertLess(command.index("resty"), command.index("exec /docker-entrypoint.sh"))
         self.assertEqual(service["environment"]["KONG_DECLARATIVE_CONFIG"], "/tmp/kong.yml")
+        # La IP real del cliente solo se acepta de proxies configurados; por
+        # defecto no se confía en ninguna red de clientes.
+        self.assertEqual(service["environment"]["KONG_REAL_IP_HEADER"], "X-Real-IP")
+        self.assertEqual(service["environment"]["KONG_TRUSTED_IPS"], "${KONG_TRUSTED_IPS:-127.0.0.1}")
 
 
 if __name__ == "__main__":
