@@ -20,7 +20,7 @@ docker compose logs -f kong
 | --- | --- |
 | `JWT_SECRET` | Obligatoria, sin valor predeterminado; mínimo 32 bytes. |
 | `JWT_AUDIENCE` | Claim `aud` que deben traer los access tokens; por defecto `urn:fmat:restaurant`. Debe coincidir con `JWT_AUDIENCE` de Auth-Backend (`src/common/constants/security.constant.ts`). |
-| `CORS_ORIGINS` | Por defecto `http://localhost:5173,http://localhost:3000`. Orígenes HTTP/HTTPS explícitos con hostname o IPv4 y puerto opcional; sin comodines ni expresiones regulares. |
+| `CORS_ORIGINS` | Por defecto el shell (`http://localhost:3000`) y los 6 microfrontends (`5173`, `5174`, `5176`, `5177`, `5178`, `5179`). Orígenes HTTP/HTTPS explícitos con hostname o IPv4 y puerto opcional; sin comodines ni expresiones regulares. |
 | `KONG_PROXY_PORT` | Puerto del gateway para los clientes; por defecto `8000`. |
 | `KONG_ADMIN_PORT` | Puerto administrativo local; por defecto `8001`, publicado únicamente en `127.0.0.1`. |
 
@@ -58,9 +58,9 @@ export async function loadMenu(accessToken) {
 - En rutas protegidas envía `Authorization: Bearer <access-token>`. No envíes el JWT en la URL, parámetros de consulta o cookies: el plugin JWT solo lee ese encabezado.
 - Configura el origen del frontend en `CORS_ORIGINS`; esquema, host y puerto forman parte del origen. `localhost` y `127.0.0.1` son orígenes distintos.
 - Se admiten por CORS `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` y los encabezados `Accept`, `Authorization`, `Content-Type`. Kong responde al preflight del navegador antes de autenticarlo.
-- La configuración actual usa `credentials: false`. Si Auth-Backend utiliza cookies para refresh, hay que adaptar CORS, el cliente (`credentials: "include"`) y los atributos de la cookie/CSRF al contrato real del backend; ese flujo no está configurado aquí. `cookie_names: []` solo controla de dónde se extrae el access token, no elimina cookies reenviadas al backend.
+- CORS usa `credentials: true` con orígenes explícitos, para que el shell y los microfrontends puedan enviar la cookie HttpOnly del refresh token (`fetch(..., { credentials: "include" })`). Nunca uses `*` en `CORS_ORIGINS`. `cookie_names: []` solo controla de dónde se extrae el access token, no elimina cookies reenviadas al backend.
 - Un `401` puede indicar un token ausente, inválido, vencido o claims de identidad inválidos. Un `403` con `code: PASSWORD_CHANGE_REQUIRED` requiere llevar al usuario al cambio de contraseña inicial. No reintentes indefinidamente ni renueves ante cualquier `403`.
-- El frontend no configura `JWT_SECRET`, no firma tokens y no envía `X-User-*` ni `X-Staff-Id`: Kong elimina esos encabezados y los reconstruye desde el token validado.
+- El frontend no configura `JWT_SECRET`, no firma tokens y no envía `X-User-*` ni `X-Staff-Id`: Kong elimina cualquier encabezado `X-User-*` del cliente y reconstruye la identidad desde el token validado (`X-User-Id`, `X-Staff-Id`, `X-User-Type`, `X-User-Roles`, `X-User-Permissions`). `X-User-Type` es `ADMIN` si el token trae el rol `ADMINISTRADOR` y `STAFF` en otro caso.
 
 ## Rutas y destinos actuales
 

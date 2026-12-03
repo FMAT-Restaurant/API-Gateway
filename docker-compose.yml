@@ -38,7 +38,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env (minimo 32 bytes)}
       # Claim "aud" exigido en los JWT; debe coincidir con JWT_AUDIENCE de Auth-Backend.
       JWT_AUDIENCE: ${JWT_AUDIENCE:-urn:fmat:restaurant}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      # Shell (3000) y los 6 microfrontends: menú 5173, sala 5174, inventario 5176,
+      # órdenes 5177, caja 5178 y cocina 5179 (DEF-M-03).
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174,http://localhost:5176,http://localhost:5177,http://localhost:5178,http://localhost:5179}
       AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://host.docker.internal:4000}
       MENU_SERVICE_URL: ${MENU_SERVICE_URL:-http://menu-backend:8080}
       INVENTORY_SERVICE_URL: ${INVENTORY_SERVICE_URL:-http://inventory-backend:3000}

@@ -76,17 +76,26 @@ class GatewayTests(unittest.TestCase):
           end
           headers = {
             ["X-User-Id"] = "spoof", ["X-Staff-Id"] = "spoof",
-            ["X-User-Roles"] = "admin", ["X-User-Permissions"] = "all"
+            ["X-User-Roles"] = "admin", ["X-User-Permissions"] = "all",
+            ["X-User-Type"] = "ADMIN", ["x-user-anything"] = "spoof",
+            ["X-Password-Temporary"] = "false"
           }
+          incoming = {}
+          for key, value in pairs(headers) do incoming[string.lower(key)] = value end
           kong = {
             ctx = { shared = { authenticated_jwt_token = token } },
             client = { get_credential = function() return credential end },
             request = {
               get_path = function() return request_path end,
               get_method = function() return request_method end,
+              get_headers = function() return incoming end,
             },
             service = { request = {
-              clear_header = function(key) headers[key] = nil end,
+              clear_header = function(key)
+                for existing in pairs(headers) do
+                  if string.lower(existing) == string.lower(key) then headers[existing] = nil end
+                end
+              end,
               set_header = function(key, value) headers[key] = value end,
             } },
             response = { exit = function(status, body)
@@ -103,8 +112,20 @@ class GatewayTests(unittest.TestCase):
         status, headers, _ = self.access({"iss": ISSUER, "sub": "123", "staffId": 42,
                                           "roles": ["waiter"], "permissions": ["orders:read", "orders:create"]})
         self.assertIsNone(status)
-        self.assertEqual(headers, {"X-User-Id": "123", "X-Staff-Id": "42",
+        self.assertEqual(headers, {"X-User-Id": "123", "X-Staff-Id": "42", "X-User-Type": "STAFF",
                                    "X-User-Roles": "waiter", "X-User-Permissions": "orders:read,orders:create"})
+
+    def test_forged_user_type_is_replaced_by_the_verified_one(self):
+        """DEF-M-01: un mesero con X-User-Type: ADMIN forjada no pasa como admin."""
+        status, headers, _ = self.access({"iss": ISSUER, "sub": "1", "roles": ["MESERO"]})
+        self.assertIsNone(status)
+        self.assertEqual(headers["X-User-Type"], "STAFF")
+        self.assertNotIn("x-user-anything", headers)
+        self.assertNotIn("X-Password-Temporary", headers)
+
+        status, headers, _ = self.access({"iss": ISSUER, "sub": "2", "roles": ["ADMINISTRADOR"]})
+        self.assertIsNone(status)
+        self.assertEqual(headers["X-User-Type"], "ADMIN")
 
     def test_public_requests_clear_identity_without_requiring_token(self):
         status, headers, _ = self.access(token=None, credential=False, required=False)
@@ -170,6 +191,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(config["consumers"][0]["jwt_secrets"][0]["secret"], secret)
         cors = next(p["config"] for p in config["plugins"] if p["name"] == "cors")
         self.assertEqual(cors["origins"], ["http://localhost:5173", "https://app.example.com"])
+        self.assertIs(cors["credentials"], True)  # DEF-M-03: cookie HttpOnly del refresh
         self.assertFalse(cors["preflight_continue"])
 
     def test_renderer_rejects_missing_or_short_secrets_and_invalid_origins(self):
@@ -268,6 +290,13 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("Cross-Origin-Resource-Policy:same-site", headers)
         # "add" no pisa una cabecera que el upstream ya envía; "replace" sí lo haría.
         self.assertNotIn("replace", transformer["config"])
+
+    def test_compose_default_cors_covers_shell_and_all_microfrontends(self):
+        """DEF-M-03: por defecto se aceptan el shell y los 6 microfrontends."""
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        default = re.search(r"CORS_ORIGINS: \$\{CORS_ORIGINS:-([^}]+)\}", compose).group(1)
+        ports = {origin.rsplit(":", 1)[1] for origin in default.split(",")}
+        self.assertEqual(ports, {"3000", "5173", "5174", "5176", "5177", "5178", "5179"})
 
 
 if __name__ == "__main__":
