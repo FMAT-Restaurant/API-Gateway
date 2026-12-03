@@ -43,6 +43,7 @@ services:
       MENU_SERVICE_URL: ${MENU_SERVICE_URL:-http://menu-backend:8080}
       INVENTORY_SERVICE_URL: ${INVENTORY_SERVICE_URL:-http://inventory-backend:3000}
       ORDERS_SERVICE_URL: ${ORDERS_SERVICE_URL:-http://orders-backend:8082}
+      KITCHEN_SERVICE_URL: ${KITCHEN_SERVICE_URL:-http://kitchen-backend:8086}
       PAYMENTS_SERVICE_URL: ${PAYMENTS_SERVICE_URL:-http://payments-backend:8084}
       FLOOR_SERVICE_URL: ${FLOOR_SERVICE_URL:-http://floor-backend:8085}
     ports:
