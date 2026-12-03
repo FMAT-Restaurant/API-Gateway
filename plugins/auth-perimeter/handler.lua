@@ -3,7 +3,7 @@ local jwt_parser = require "kong.plugins.jwt.jwt_parser"
 
 local AuthPerimeterHandler = {
   PRIORITY = 900,
-  VERSION = "1.2.0",
+  VERSION = "1.3.0",
 }
 
 local function invalid_claims()
@@ -39,11 +39,40 @@ local function audience_matches(aud, expected)
   return false
 end
 
+-- Cabeceras de identidad que solo puede poner el Gateway. Cualquier otra
+-- cabecera X-User-* que llegue del cliente también se elimina (DEF-M-01).
+local IDENTITY_HEADERS = {
+  "X-User-Id", "X-Staff-Id", "X-User-Roles", "X-User-Permissions",
+  "X-User-Type", "X-User-Role", "X-User-Role-Label", "X-User-Email",
+  "X-Password-Temporary",
+}
+
+local function clear_identity_headers()
+  for _, name in ipairs(IDENTITY_HEADERS) do
+    kong.service.request.clear_header(name)
+  end
+  local incoming = kong.request.get_headers()
+  if type(incoming) == "table" then
+    for name in pairs(incoming) do
+      if type(name) == "string" and name:lower():find("^x%-user%-") then
+        kong.service.request.clear_header(name)
+      end
+    end
+  end
+end
+
+-- El administrador es el único usuario con el rol ADMINISTRADOR (REQ-AUTH-008).
+local function user_type(roles)
+  if type(roles) == "table" then
+    for _, role in ipairs(roles) do
+      if role == "ADMINISTRADOR" then return "ADMIN" end
+    end
+  end
+  return "STAFF"
+end
+
 function AuthPerimeterHandler:access(conf)
-  kong.service.request.clear_header("X-User-Id")
-  kong.service.request.clear_header("X-Staff-Id")
-  kong.service.request.clear_header("X-User-Roles")
-  kong.service.request.clear_header("X-User-Permissions")
+  clear_identity_headers()
 
   -- The global instance only sanitizes public requests. Protected routes override it.
   if not conf.require_jwt then
@@ -103,6 +132,8 @@ function AuthPerimeterHandler:access(conf)
   if jwt_claims.staffId then
     kong.service.request.set_header("X-Staff-Id", tostring(jwt_claims.staffId))
   end
+
+  kong.service.request.set_header("X-User-Type", user_type(jwt_claims.roles))
 
   if jwt_claims.roles and type(jwt_claims.roles) == "table" then
     kong.service.request.set_header("X-User-Roles", table.concat(jwt_claims.roles, ","))

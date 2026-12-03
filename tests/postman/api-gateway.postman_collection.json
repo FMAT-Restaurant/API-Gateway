@@ -821,7 +821,7 @@
                   "pm.test('2xx', () => pm.expect(pm.response.code).to.be.within(200, 204));",
                   "pm.test('Access-Control-Allow-Origin = origen', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.collectionVariables.get('allowedOrigin')));",
                   "pm.test('Permite Authorization', () => pm.expect((pm.response.headers.get('Access-Control-Allow-Headers') || '').toLowerCase()).to.include('authorization'));",
-                  "pm.test('Sin credenciales', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.not.eql('true'));"
+                  "pm.test('Con credenciales (cookie HttpOnly del refresh token, DEF-M-03)', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true'));"
                 ]
               }
             }
