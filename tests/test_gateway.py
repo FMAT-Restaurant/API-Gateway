@@ -256,6 +256,18 @@ class GatewayTests(unittest.TestCase):
         # defecto no se confía en ninguna red de clientes.
         self.assertEqual(service["environment"]["KONG_REAL_IP_HEADER"], "X-Real-IP")
         self.assertEqual(service["environment"]["KONG_TRUSTED_IPS"], "${KONG_TRUSTED_IPS:-127.0.0.1}")
+        # Los errores propios de Kong salen en JSON también con "Accept: */*".
+        self.assertEqual(service["environment"]["KONG_ERROR_DEFAULT_TYPE"], "application/json")
+
+    def test_global_security_headers_are_added_without_overriding_upstream(self):
+        transformer = next(p for p in self.render()["plugins"] if p["name"] == "response-transformer")
+        self.assertNotIn("route", transformer)
+        self.assertNotIn("service", transformer)
+        headers = transformer["config"]["add"]["headers"]
+        self.assertIn("X-Content-Type-Options:nosniff", headers)
+        self.assertIn("Cross-Origin-Resource-Policy:same-site", headers)
+        # "add" no pisa una cabecera que el upstream ya envía; "replace" sí lo haría.
+        self.assertNotIn("replace", transformer["config"])
 
 
 if __name__ == "__main__":
