@@ -8,4 +8,7 @@
 10049	IGNORE	(Storable and Cacheable Content)
 # Producidas por el upstream echo de CI (Express), no por Kong ni por los backends reales.
 10037	IGNORE	(Server Leaks Information via X-Powered-By)
+# El upstream echo devuelve las cabeceras que recibe, incluido el Authorization
+# con el JWT de prueba; los backends reales no reflejan cabeceras.
+100043	IGNORE	(Exposed Secrets in Swagger/OpenAPI Path)
 2	IGNORE	(Private IP Disclosure)

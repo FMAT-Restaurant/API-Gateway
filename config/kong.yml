@@ -226,6 +226,15 @@ plugins:
   - name: auth-perimeter
     config:
       require_jwt: false
+  # Cabeceras de seguridad en todas las respuestas que pasan por el gateway, como
+  # defensa en profundidad para los microservicios que no las ponen (Auth ya las
+  # envía con helmet; "add" no reemplaza una cabecera que el upstream ya puso).
+  - name: response-transformer
+    config:
+      add:
+        headers:
+          - "X-Content-Type-Options:nosniff"
+          - "Cross-Origin-Resource-Policy:same-site"
   - name: cors
     config:
       origins: ${CORS_ORIGINS_JSON}
